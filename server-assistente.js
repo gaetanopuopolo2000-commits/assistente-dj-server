@@ -63,7 +63,7 @@ const { URL } = require("url");
 const PORT = Number(process.env.PORT || 8787);
 const PROVIDER = (process.env.AI_PROVIDER || "gemini").toLowerCase();
 const KEY = process.env.GEMINI_API_KEY || process.env.AI_API_KEY || "";
-const MODEL = process.env.AI_MODEL || (PROVIDER === "groq" ? "llama-3.3-70b-versatile" : "gemini-2.5-flash");
+const MODEL = process.env.AI_MODEL || (PROVIDER === "groq" ? "llama-3.3-70b-versatile" : "gemini-flash-latest");
 const SYSTEM = `
 Sei l'assistente DJ dentro l'app di Gaetano, un DJ (serate, sagre, ristoranti, discoteche, matrimoni, karaoke).
 Rispondi SEMPRE in italiano, in modo semplice, breve e pratico, come un collega DJ esperto.
