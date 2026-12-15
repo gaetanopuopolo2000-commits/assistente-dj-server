@@ -1,0 +1,12 @@
+{
+  "name": "assistente-dj-server",
+  "version": "1.0.0",
+  "description": "Server gratuito dell'assistente DJ di Gaetano",
+  "main": "server-assistente.js",
+  "scripts": {
+    "start": "node server-assistente.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
