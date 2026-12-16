@@ -71,7 +71,7 @@ const http = require("http");
 const PORT = process.env.PORT || 8787;
 const KEY = process.env.GEMINI_API_KEY || process.env.AI_API_KEY || "";
 const PROVIDER = (process.env.AI_PROVIDER || "gemini").toLowerCase();
-const MODEL = process.env.AI_MODEL || (PROVIDER === "groq" ? "llama-3.3-70b-versatile" : "gemini-flash-latest");
+const MODEL = process.env.AI_MODEL || (PROVIDER === "groq" ? "llama-3.3-70b-versatile" : "gemini-3.5-flash-lite");
 
 /* Modelli di riserva: se il modello principale non risponde, e' lento
    oltre il limite o da' errore, il server prova da solo gli altri
@@ -79,7 +79,7 @@ const MODEL = process.env.AI_MODEL || (PROVIDER === "groq" ? "llama-3.3-70b-vers
    richieste dopo vanno dritte su quello. Ogni chiamata ha un tempo
    massimo: mai piu' attese infinite che fanno sembrare il server
    irraggiungibile. */
-const FALLBACK_MODELS = ["gemini-flash-latest", "gemini-2.5-flash-lite", "gemini-2.0-flash-lite", "gemini-1.5-flash"];
+const FALLBACK_MODELS = ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-flash-latest"];
 let workingModel = MODEL;
 
 function modelChain() {
