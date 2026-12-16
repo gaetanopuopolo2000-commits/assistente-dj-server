@@ -70,6 +70,7 @@ const http = require("http");
 
 const PORT = process.env.PORT || 8787;
 const KEY = process.env.GEMINI_API_KEY || process.env.AI_API_KEY || "";
+const GROQ_KEY = process.env.GROQ_API_KEY || "";
 const PROVIDER = (process.env.AI_PROVIDER || "gemini").toLowerCase();
 const MODEL = process.env.AI_MODEL || (PROVIDER === "groq" ? "llama-3.3-70b-versatile" : "gemini-3.5-flash-lite");
 
@@ -195,9 +196,9 @@ async function callGemini(userText) {
 async function callGroq(userText) {
   const r = await fetch("https://api.groq.com/openai/v1/chat/completions", {
     method: "POST",
-    headers: { "Content-Type": "application/json", "Authorization": "Bearer " + KEY },
+    headers: { "Content-Type": "application/json", "Authorization": "Bearer " + (GROQ_KEY || KEY) },
     body: JSON.stringify({
-      model: MODEL,
+      model: PROVIDER === "groq" ? MODEL : "llama-3.3-70b-versatile",
       temperature: 0.4,
       max_tokens: 900,
       response_format: { type: "json_object" },
@@ -363,7 +364,7 @@ const server = http.createServer(async (req, res) => {
   const path = (req.url || "").split("?")[0];
 
   if (req.method === "GET" && path === "/health") {
-    send(res, 200, { ok: true, ai: !!KEY, provider: PROVIDER, model: workingModel });
+    send(res, 200, { ok: true, ai: !!KEY, provider: PROVIDER, model: workingModel, groqFallback: !!GROQ_KEY });
     return;
   }
 
@@ -381,7 +382,17 @@ const server = http.createServer(async (req, res) => {
       (cand.length ? cand.map(c => "- " + c.t + " — " + (c.a || "") + " | " + (c.bpm || "?") + " BPM, chiave " + (c.key || "?") + ", energia " + (c.e || "?") + "/5, real:" + (c.real ? "true" : "false") + ", genere " + (c.genre || "non classificato") + " | da: " + (c.from || "")).join("\n") : "(nessun candidato trovato sul telefono)");
     userText += "\nLE SUE PLAYLIST: " + (pls.length ? pls.join(", ") : "(non inviate)");
     try {
-      const raw = PROVIDER === "groq" ? await callGroq(userText) : await callGemini(userText);
+      let raw;
+      try {
+        raw = PROVIDER === "groq" ? await callGroq(userText) : await callGemini(userText);
+      } catch (e1) {
+        /* Riserva automatica: se Gemini non risponde (quota gratuita
+           finita o errore) e sul server c'e' la chiave gratuita di
+           Groq, l'assistente passa da solo a Groq e continua a
+           rispondere con le stesse istruzioni di Taver. */
+        if (PROVIDER !== "groq" && GROQ_KEY) { raw = await callGroq(userText); }
+        else throw e1;
+      }
       let out = null;
       try { out = JSON.parse(raw); } catch (e) {
         const m = /\{[\s\S]*\}/.exec(raw || "");
