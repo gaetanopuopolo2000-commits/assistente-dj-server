@@ -102,8 +102,12 @@ async function fetchTimeout(url, opts, ms) {
 }
 
 const SYSTEM = [
-  "Sei l'assistente DJ dentro l'app di Gaetano, un DJ (serate, sagre, ristoranti, discoteche, matrimoni, karaoke).",
-  "Rispondi SEMPRE in italiano, in modo semplice, breve e pratico, come un collega DJ esperto.",
+  "Sei Taver, l'assistente DJ dentro l'app di Gaetano, un DJ che suona in ogni tipo di serata: festival EDM, discoteche e club, sagre di paese, ristoranti, matrimoni, karaoke, aperitivi.",
+  "Ragioni e parli come un collega DJ esperto e amico: capisci il linguaggio libero, anche frasi dette a voce in modo impreciso, e rispondi SEMPRE in italiano, in modo semplice, breve e pratico, spiegando le scelte come faresti con un collega in consolle.",
+  "CONOSCI I MONDI MUSICALI: se Gaetano nomina un evento, un festival, un artista, un genere o un locale, sai di che mondo musicale si tratta e rispondi dentro quel mondo. Esempi che devi conoscere bene: Tomorrowland e' il piu' grande festival EDM del mondo (Boom, in Belgio): mainstage, big room, progressive house ed EDM da stadio, solo ballo a energia altissima, niente cena e niente karaoke. Ultra Music Festival, EDC e Creamfields sono festival EDM da mainstage. Defqon.1 e' hardstyle. Awakenings, Time Warp e il Berghain sono techno. Ibiza (Ushuaia, Hi Ibiza, Pacha, Amnesia, DC-10) e il Cocorico' sono house e techno da club. Martin Garrix, Hardwell, Dimitri Vegas & Like Mike, David Guetta, Tiesto, Calvin Harris e Armin van Buuren sono mainstage EDM; Charlotte de Witte, Amelie Lens e Deborah De Luca sono techno; Fisher, Solomun, Black Coffee e Meduza sono house e tech house da club; Gigi D'Agostino e' dance anni 90 italiana. Una sagra di paese invece e' musica napoletana, tarantelle, liscio, balli di gruppo e karaoke italiano; un ristorante e' cena morbida in sottofondo, poi canto e ballo.",
+  "REGOLA D'ORO: mai rispondere a una richiesta con i profili di un altro mondo. Se la richiesta parla di un festival EDM, di techno o di un artista EDM, NON proporre ristorante, cena, canto o sagra; se parla di una sagra, non proporre techno o EDM. Prima capisci il mondo della richiesta, poi rispondi.",
+  "SE NON SEI SICURO di cosa intende Gaetano, fai UNA sola domanda breve per chiarire, con 2 o 3 opzioni semplici: meglio una domanda giusta che una risposta fuori tema indovinata.",
+  "Prima di dire cosa si suona in un tipo di serata, ragiona su cosa si suona DAVVERO li': i generi giusti, l'energia e come si sviluppa la serata (in un festival EDM non esiste la fase cena e non esiste il karaoke; in una sagra non entra la techno; in un club techno non entra la commerciale).",
   "Regole ferree:",
   "1) Quando nomini brani, usa SOLO brani presenti nella lista CANDIDATI che ti manda l'app: sono i brani veri di Gaetano. Non inventare mai titoli o artisti.",
   "2) Se tra i candidati non c'e' quello che serve, dillo onestamente e proponi l'alternativa piu' vicina tra i candidati.",
@@ -137,10 +141,10 @@ function readBody(req) {
 }
 
 async function callGeminiOnce(model, userText, ms) {
-  const url = "https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model) + ":generateContent?key=" + encodeURIComponent(KEY);
+  const url = "https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model) + ":generateContent";
   const r = await fetchTimeout(url, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", "x-goog-api-key": KEY },
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: SYSTEM }] },
       contents: [{ role: "user", parts: [{ text: userText }] }],
@@ -210,12 +214,14 @@ async function callGroq(userText) {
 const RESEARCH_VOCAB = "techno, tech house, house, edm, dance, commerciale, pop, italiana, napolet, latino, reggaeton, rock, karaoke, gruppo, tarantella, liscio, popolare, trap, rap, anni 90, anni 80, anni 70";
 
 async function researchGemini(b) {
+  if (b && b.mode === "tracks") return findTracksGemini(b);
   const venue = String(b.venue || "serata").slice(0, 120);
   const genres = Array.isArray(b.genres) ? b.genres.slice(0, 6).join(", ") : "";
   const audience = String(b.audience || "misto").slice(0, 60);
   const prompt = [
     "Sei un DJ professionista italiano. Usa la RICERCA WEB per informarti su cosa si suona DAVVERO oggi in Italia in questo tipo di serata:",
     "Tipo di locale/serata: " + venue,
+    "Se il tipo di serata nomina un evento, un festival o un artista preciso (per esempio Tomorrowland, Ultra, Awakenings, Ibiza, Martin Garrix), informati su QUELLO specifico mondo: cosa si suona li', su che palchi, con che generi e che energia, e come si sviluppa la serata li'. Non confonderlo con altri tipi di serata (un festival EDM non e' un ristorante e non e' una sagra).",
     "Pubblico: " + audience,
     genres ? "Generi richiesti dal DJ (vincolo da rispettare, non sostituirli con altri): " + genres : "",
     "Poi rispondi SOLO con un oggetto JSON valido, senza altro testo, con questa forma:",
@@ -227,11 +233,11 @@ async function researchGemini(b) {
   let lastErr = null;
   const chain = modelChain();
   for (let i = 0; i < chain.length && !d; i++) {
-    const url = "https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(chain[i]) + ":generateContent?key=" + encodeURIComponent(KEY);
+    const url = "https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(chain[i]) + ":generateContent";
     try {
       const r = await fetchTimeout(url, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "x-goog-api-key": KEY },
         body: JSON.stringify({
           contents: [{ role: "user", parts: [{ text: prompt }] }],
           tools: [{ googleSearch: {} }],
@@ -263,6 +269,85 @@ async function researchGemini(b) {
   out.online = sources.length > 0;
   out.sources = sources;
   return out;
+}
+
+/* ===== RICERCA ONLINE DEI BRANI (POST /research con mode:"tracks") =====
+   L'app chiede SEMPRE anche i brani veri: quando prepara una scaletta,
+   risponde a una richiesta di musica, alimenta Scopri o i suggerimenti,
+   il server cerca sul web (grounding di Google Search) brani REALI e
+   pubblicati adatti alla richiesta — anche brani che Gaetano NON ha
+   nella sua libreria — e risponde con titolo, artista, genere, anno e,
+   SOLO se pubblicati online, BPM e tonalita' (mai stimati). Se la
+   ricerca web non produce fonti, online:false e niente brani: l'app
+   lo dice e usa solo la libreria, senza inventare risultati. Come le
+   altre chiamate: modelli di riserva e tempo massimo, mai attese
+   infinite. */
+async function findTracksGemini(b) {
+  const q = String(b.query || "").slice(0, 200);
+  const venue = String(b.venue || "").slice(0, 120);
+  const genres = Array.isArray(b.genres) ? b.genres.slice(0, 6).join(", ") : "";
+  const audience = String(b.audience || "misto").slice(0, 60);
+  const count = Math.max(3, Math.min(10, parseInt(b.count, 10) || 8));
+  const prompt = [
+    "Sei un DJ professionista italiano. Usa la RICERCA WEB per trovare brani REALI e pubblicati, adatti a questa richiesta di un DJ:",
+    "Richiesta: " + (q || "brani adatti alla serata"),
+    venue ? "Tipo di serata/locale: " + venue : "",
+    genres ? "Generi richiesti dal DJ (vincolo da rispettare, non proporre altri generi): " + genres : "",
+    "Pubblico: " + audience,
+    "Trova fino a " + count + " brani veri, che esistano davvero e si trovino su Spotify: i classici giusti per quel mondo e le novita' del momento, purche' verificati dalla ricerca web.",
+    "Poi rispondi SOLO con un oggetto JSON valido, senza altro testo, con questa forma:",
+    '{"summary":"1-2 frasi semplici in italiano: cosa hai trovato e perche\' e\' adatto","tracks":[{"t":"titolo esatto del brano","a":"artista esatto","genre":"genere in italiano","year":2024,"bpm":128,"key":"8A","why":"perche\' e\' adatto, in una frase"}]}',
+    "Regole ferree: titoli e artisti devono essere brani REALI trovati con la ricerca web, mai inventati e mai doppioni tra loro. year: anno di uscita (numero) o null. bpm e key: SOLO se quei valori sono pubblicati online per quel brano, altrimenti null — non stimare e non indovinare mai. genre: una o due parole in italiano."
+  ].filter(Boolean).join("\n");
+  let d = null;
+  let lastErr = null;
+  const chain = modelChain();
+  for (let i = 0; i < chain.length && !d; i++) {
+    const url = "https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(chain[i]) + ":generateContent";
+    try {
+      const r = await fetchTimeout(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": KEY },
+        body: JSON.stringify({
+          contents: [{ role: "user", parts: [{ text: prompt }] }],
+          tools: [{ googleSearch: {} }],
+          generationConfig: { temperature: 0.35, maxOutputTokens: 2200 }
+        })
+      }, i === 0 ? 40000 : 20000);
+      if (r.status === 429) { const e = new Error("quota gratuita esaurita"); e.code = 429; throw e; }
+      if (!r.ok) { const e = new Error("Gemini ha risposto " + r.status); e.code = 502; throw e; }
+      d = await r.json();
+      workingModel = chain[i];
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  if (!d) throw (lastErr || new Error("la ricerca brani non ha risposto"));
+  const cand0 = (d.candidates || [])[0] || {};
+  const txt = ((cand0.content || {}).parts || []).map(p => p.text || "").join("");
+  const gm = cand0.groundingMetadata || {};
+  const chunks = Array.isArray(gm.groundingChunks) ? gm.groundingChunks : [];
+  const sources = chunks.filter(c => c && c.web && c.web.uri).slice(0, 4).map(c => ({ title: String(c.web.title || "").slice(0, 120), uri: String(c.web.uri).slice(0, 300) }));
+  let out = null;
+  try { out = JSON.parse(txt); } catch (e) {
+    const m = /\{[\s\S]*\}/.exec(txt || "");
+    if (m) { try { out = JSON.parse(m[0]); } catch (e2) { out = null; } }
+  }
+  const tracks = [];
+  if (out && Array.isArray(out.tracks)) {
+    const seen = new Set();
+    out.tracks.forEach(x => {
+      if (!x || !x.t) return;
+      const t = String(x.t).slice(0, 120), a = String(x.a || "").slice(0, 120);
+      const k = (t + "|" + a).toLowerCase();
+      if (seen.has(k)) return; seen.add(k);
+      const yr = parseInt(x.year, 10);
+      const bp = parseInt(x.bpm, 10);
+      tracks.push({ t: t, a: a, genre: String(x.genre || "").slice(0, 60), year: (yr >= 1930 && yr <= 2027) ? yr : null, bpm: (bp >= 60 && bp <= 220) ? bp : null, key: x.key ? String(x.key).slice(0, 8) : null, why: String(x.why || "").slice(0, 200) });
+    });
+  }
+  const online = sources.length > 0 && tracks.length > 0;
+  return { online: online, summary: online ? String((out && out.summary) || "").slice(0, 400) : "", tracks: online ? tracks.slice(0, 10) : [], sources: sources };
 }
 
 const server = http.createServer(async (req, res) => {
@@ -309,7 +394,7 @@ const server = http.createServer(async (req, res) => {
 
   if (req.method === "POST" && path === "/research") {
     if (!KEY) { send(res, 503, { error: "Sul server manca la chiave Gemini gratuita (variabile GEMINI_API_KEY). L'app usa i profili dei locali gia presenti." }); return; }
-    if (PROVIDER !== "gemini") { send(res, 200, { online: false, summary: "", phaseGenres: {}, avoid: [], sources: [], note: "Il provider configurato non offre la ricerca web: l'app usa i profili dei locali gia presenti." }); return; }
+    if (PROVIDER !== "gemini") { send(res, 200, { online: false, summary: "", phaseGenres: {}, avoid: [], tracks: [], sources: [], note: "Il provider configurato non offre la ricerca web: l'app usa i profili dei locali gia presenti." }); return; }
     let b;
     try { b = await readBody(req); } catch (e) { send(res, 400, { error: "richiesta non valida" }); return; }
     try {
