@@ -73,6 +73,34 @@ const KEY = process.env.GEMINI_API_KEY || process.env.AI_API_KEY || "";
 const PROVIDER = (process.env.AI_PROVIDER || "gemini").toLowerCase();
 const MODEL = process.env.AI_MODEL || (PROVIDER === "groq" ? "llama-3.3-70b-versatile" : "gemini-flash-latest");
 
+/* Modelli di riserva: se il modello principale non risponde, e' lento
+   oltre il limite o da' errore, il server prova da solo gli altri
+   modelli gratuiti e poi ricorda quello che ha funzionato, cosi' le
+   richieste dopo vanno dritte su quello. Ogni chiamata ha un tempo
+   massimo: mai piu' attese infinite che fanno sembrare il server
+   irraggiungibile. */
+const FALLBACK_MODELS = ["gemini-flash-latest", "gemini-2.5-flash-lite", "gemini-2.0-flash-lite", "gemini-1.5-flash"];
+let workingModel = MODEL;
+
+function modelChain() {
+  const out = [];
+  [workingModel].concat(FALLBACK_MODELS).forEach(m => { if (m && out.indexOf(m) < 0) out.push(m); });
+  return out;
+}
+
+async function fetchTimeout(url, opts, ms) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), ms);
+  try {
+    return await fetch(url, Object.assign({}, opts, { signal: ctl.signal }));
+  } catch (e) {
+    if (e && (e.name === "AbortError" || e.code === "ABORT_ERR")) { const t = new Error("tempo scaduto"); t.code = "TIMEOUT"; throw t; }
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 const SYSTEM = [
   "Sei l'assistente DJ dentro l'app di Gaetano, un DJ (serate, sagre, ristoranti, discoteche, matrimoni, karaoke).",
   "Rispondi SEMPRE in italiano, in modo semplice, breve e pratico, come un collega DJ esperto.",
@@ -108,9 +136,9 @@ function readBody(req) {
   });
 }
 
-async function callGemini(userText) {
-  const url = "https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(MODEL) + ":generateContent?key=" + encodeURIComponent(KEY);
-  const r = await fetch(url, {
+async function callGeminiOnce(model, userText, ms) {
+  const url = "https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model) + ":generateContent?key=" + encodeURIComponent(KEY);
+  const r = await fetchTimeout(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -118,12 +146,32 @@ async function callGemini(userText) {
       contents: [{ role: "user", parts: [{ text: userText }] }],
       generationConfig: { responseMimeType: "application/json", temperature: 0.4, maxOutputTokens: 900 }
     })
-  });
+  }, ms);
   if (r.status === 429) { const e = new Error("quota gratuita esaurita"); e.code = 429; throw e; }
   if (!r.ok) { const e = new Error("Gemini ha risposto " + r.status); e.code = 502; throw e; }
   const d = await r.json();
   const txt = (((d.candidates || [])[0] || {}).content || {}).parts;
   return (txt || []).map(p => p.text || "").join("");
+}
+
+async function callGemini(userText) {
+  const chain = modelChain();
+  let lastErr = null;
+  let allQuota = true;
+  for (let i = 0; i < chain.length; i++) {
+    try {
+      const out = await callGeminiOnce(chain[i], userText, i === 0 ? 30000 : 15000);
+      workingModel = chain[i];
+      return out;
+    } catch (e) {
+      lastErr = e;
+      if (e.code !== 429) allQuota = false;
+    }
+  }
+  if (allQuota && lastErr) throw lastErr;
+  const e = new Error(lastErr ? lastErr.message : "nessun modello ha risposto");
+  e.code = 502;
+  throw e;
 }
 
 async function callGroq(userText) {
@@ -169,19 +217,30 @@ async function researchGemini(b) {
     "Per phaseGenres e avoid usa SOLO parole da questo vocabolario: " + RESEARCH_VOCAB + ".",
     "phaseGenres: per ogni fase metti da 1 a 4 generi adatti a quella fase in QUESTO tipo di serata. avoid: i generi da evitare in questo locale."
   ].filter(Boolean).join("\n");
-  const url = "https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(MODEL) + ":generateContent?key=" + encodeURIComponent(KEY);
-  const r = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      contents: [{ role: "user", parts: [{ text: prompt }] }],
-      tools: [{ googleSearch: {} }],
-      generationConfig: { temperature: 0.3, maxOutputTokens: 1200 }
-    })
-  });
-  if (r.status === 429) { const e = new Error("quota gratuita esaurita"); e.code = 429; throw e; }
-  if (!r.ok) { const e = new Error("Gemini ha risposto " + r.status); e.code = 502; throw e; }
-  const d = await r.json();
+  let d = null;
+  let lastErr = null;
+  const chain = modelChain();
+  for (let i = 0; i < chain.length && !d; i++) {
+    const url = "https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(chain[i]) + ":generateContent?key=" + encodeURIComponent(KEY);
+    try {
+      const r = await fetchTimeout(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ role: "user", parts: [{ text: prompt }] }],
+          tools: [{ googleSearch: {} }],
+          generationConfig: { temperature: 0.3, maxOutputTokens: 1200 }
+        })
+      }, i === 0 ? 40000 : 20000);
+      if (r.status === 429) { const e = new Error("quota gratuita esaurita"); e.code = 429; throw e; }
+      if (!r.ok) { const e = new Error("Gemini ha risposto " + r.status); e.code = 502; throw e; }
+      d = await r.json();
+      workingModel = chain[i];
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  if (!d) throw (lastErr || new Error("la ricerca non ha risposto"));
   const cand0 = (d.candidates || [])[0] || {};
   const txt = ((cand0.content || {}).parts || []).map(p => p.text || "").join("");
   const gm = cand0.groundingMetadata || {};
@@ -205,7 +264,7 @@ const server = http.createServer(async (req, res) => {
   const path = (req.url || "").split("?")[0];
 
   if (req.method === "GET" && path === "/health") {
-    send(res, 200, { ok: true, ai: !!KEY, provider: PROVIDER, model: MODEL });
+    send(res, 200, { ok: true, ai: !!KEY, provider: PROVIDER, model: workingModel });
     return;
   }
 
