@@ -148,7 +148,13 @@ async function callGeminiOnce(model, userText, ms) {
     })
   }, ms);
   if (r.status === 429) { const e = new Error("quota gratuita esaurita"); e.code = 429; throw e; }
-  if (!r.ok) { const e = new Error("Gemini ha risposto " + r.status); e.code = 502; throw e; }
+  if (!r.ok) {
+    let det = "";
+    try { det = String(await r.text()).replace(/\s+/g, " ").slice(0, 220); } catch (e2) { det = ""; }
+    const e = new Error("modello " + model + ": Gemini ha risposto " + r.status + (det ? " — " + det : ""));
+    e.code = 502;
+    throw e;
+  }
   const d = await r.json();
   const txt = (((d.candidates || [])[0] || {}).content || {}).parts;
   return (txt || []).map(p => p.text || "").join("");
@@ -156,7 +162,7 @@ async function callGeminiOnce(model, userText, ms) {
 
 async function callGemini(userText) {
   const chain = modelChain();
-  let lastErr = null;
+  const errs = [];
   let allQuota = true;
   for (let i = 0; i < chain.length; i++) {
     try {
@@ -164,12 +170,12 @@ async function callGemini(userText) {
       workingModel = chain[i];
       return out;
     } catch (e) {
-      lastErr = e;
+      errs.push(e.message);
       if (e.code !== 429) allQuota = false;
     }
   }
-  if (allQuota && lastErr) throw lastErr;
-  const e = new Error(lastErr ? lastErr.message : "nessun modello ha risposto");
+  if (allQuota) { const e = new Error("quota gratuita esaurita"); e.code = 429; throw e; }
+  const e = new Error(errs.join(" | ").slice(0, 600));
   e.code = 502;
   throw e;
 }
