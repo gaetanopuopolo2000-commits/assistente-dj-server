@@ -72,7 +72,7 @@ const PORT = process.env.PORT || 8787;
 const KEY = process.env.GEMINI_API_KEY || process.env.AI_API_KEY || "";
 const GROQ_KEY = process.env.GROQ_API_KEY || "";
 const PROVIDER = (process.env.AI_PROVIDER || "gemini").toLowerCase();
-const MODEL = process.env.AI_MODEL || (PROVIDER === "groq" ? "llama-3.3-70b-versatile" : "gemini-3.5-flash-lite");
+const MODEL = process.env.AI_MODEL || (PROVIDER === "groq" ? "openai/gpt-oss-120b" : "gemini-3.5-flash-lite");
 
 /* Modelli di riserva: se il modello principale non risponde, e' lento
    oltre il limite o da' errore, il server prova da solo gli altri
@@ -194,17 +194,22 @@ async function callGemini(userText) {
 }
 
 async function callGroq(userText) {
-  const r = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+  /* Modello gratuito attuale di Groq: llama-3.3-70b-versatile e' stato
+     ritirato per i piani gratuiti il 16 agosto 2026; il sostituto
+     consigliato da Groq e' openai/gpt-oss-120b. Come per Gemini, tempo
+     massimo obbligatorio: mai attese infinite. */
+  const r = await fetchTimeout("https://api.groq.com/openai/v1/chat/completions", {
     method: "POST",
     headers: { "Content-Type": "application/json", "Authorization": "Bearer " + (GROQ_KEY || KEY) },
     body: JSON.stringify({
-      model: PROVIDER === "groq" ? MODEL : "llama-3.3-70b-versatile",
+      model: PROVIDER === "groq" ? MODEL : "openai/gpt-oss-120b",
       temperature: 0.4,
-      max_tokens: 900,
+      max_tokens: 1400,
+      reasoning_effort: "low",
       response_format: { type: "json_object" },
       messages: [{ role: "system", content: SYSTEM }, { role: "user", content: userText }]
     })
-  });
+  }, 20000);
   if (r.status === 429) { const e = new Error("quota gratuita esaurita"); e.code = 429; throw e; }
   if (!r.ok) { const e = new Error("Groq ha risposto " + r.status); e.code = 502; throw e; }
   const d = await r.json();
